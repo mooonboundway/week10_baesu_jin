@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -245,23 +246,188 @@ class _InputScreenState extends State<InputScreen> {
   }
 }
 
-class TimerScreen extends StatelessWidget {
+enum Mode { life, study, play }
+
+Duration _atLeastZero(Duration d) => d < Duration.zero ? Duration.zero : d;
+
+class TimerScreen extends StatefulWidget {
   final SavedInput data;
 
   const TimerScreen({super.key, required this.data});
 
   @override
+  State<TimerScreen> createState() => _TimerScreenState();
+}
+
+class _TimerScreenState extends State<TimerScreen> {
+  Mode _mode = Mode.life;
+  Duration _lifeUsed = Duration.zero;
+  Duration _studyUsed = Duration.zero;
+  Duration _playUsed = Duration.zero;
+  late DateTime _segmentStart;
+  DateTime _now = DateTime.now();
+  Timer? _ticker;
+
+  @override
+  void initState() {
+    super.initState();
+    _segmentStart = widget.data.savedAt;
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      setState(() {
+        _now = DateTime.now();
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    super.dispose();
+  }
+
+  Duration _usedNow(Mode m) {
+    final base = switch (m) {
+      Mode.life => _lifeUsed,
+      Mode.study => _studyUsed,
+      Mode.play => _playUsed,
+    };
+    if (_mode != m) return base;
+    return base + _atLeastZero(_now.difference(_segmentStart));
+  }
+
+  String _modeName(Mode m) {
+    return switch (m) {
+      Mode.life => '휴식/생활',
+      Mode.study => '공부',
+      Mode.play => '놀기',
+    };
+  }
+
+  void _switchTo(Mode target) {
+    final now = DateTime.now();
+    final elapsed = _atLeastZero(now.difference(_segmentStart));
+    setState(() {
+      switch (_mode) {
+        case Mode.life:
+          _lifeUsed += elapsed;
+        case Mode.study:
+          _studyUsed += elapsed;
+        case Mode.play:
+          _playUsed += elapsed;
+      }
+      _segmentStart = now;
+      _now = now;
+      _mode = (_mode == target) ? Mode.life : target;
+    });
+  }
+
+  static const Color _studyColor = Color(0xFF2563EB);
+  static const Color _playColor = Color(0xFFFF8A3D);
+  static const Color _lifeColor = Color(0xFF00BFA5);
+  static const Color _warnColor = Color(0xFFE5173F);
+  static const Color _inkColor = Color(0xFF14151F);
+  static const Color _subColor = Color(0xFF4A4D5E);
+
+  Widget _line(String text, {Color color = _inkColor, bool bold = false}) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Text(
+        text,
+        style: TextStyle(
+          color: color,
+          fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+        ),
+      ),
+    );
+  }
+
+  Widget _card({
+    required Color bg,
+    required Color border,
+    required bool active,
+    required Color heading,
+    required String title,
+    required List<Widget> children,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: border, width: active ? 3 : 1.5),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            style: TextStyle(
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
+              color: heading,
+            ),
+          ),
+          const SizedBox(height: 8),
+          ...children,
+        ],
+      ),
+    );
+  }
+
+  Widget _modeButton({
+    required String label,
+    required Color bg,
+    required Color fg,
+    required VoidCallback onPressed,
+  }) {
+    return SizedBox(
+      width: double.infinity,
+      child: FilledButton(
+        style: FilledButton.styleFrom(backgroundColor: bg, foregroundColor: fg),
+        onPressed: onPressed,
+        child: Text(label),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final untilDeadline = data.deadline.difference(data.savedAt);
-    final remainingPlay = untilDeadline -
-        Duration(minutes: data.lifeMinutes) -
-        Duration(minutes: data.studyMinutes);
+    final data = widget.data;
+    final lifeBudget = Duration(minutes: data.lifeMinutes);
+    final studyBudget = Duration(minutes: data.studyMinutes);
+
+    final lifeUsed = _usedNow(Mode.life);
+    final studyUsed = _usedNow(Mode.study);
+    final playUsed = _usedNow(Mode.play);
+    final lifeLeft = _atLeastZero(lifeBudget - lifeUsed);
+    final studyLeft = _atLeastZero(studyBudget - studyUsed);
+    final lifeOver = _atLeastZero(lifeUsed - lifeBudget);
+    final studyOver = _atLeastZero(studyUsed - studyBudget);
+    final untilDeadline = _atLeastZero(data.deadline.difference(_now));
+    final remainingPlay = _atLeastZero(untilDeadline - lifeLeft - studyLeft);
     final noPlay = remainingPlay <= Duration.zero;
-    final saved = data.savedAt;
-    final savedTime =
-        '${_two(saved.hour)}:${_two(saved.minute)}:${_two(saved.second)}';
+
+    final (chipBg, chipFg) = switch (_mode) {
+      Mode.life => (const Color(0xFFC9F4EA), const Color(0xFF00574B)),
+      Mode.study => (const Color(0xFFD6E4FF), const Color(0xFF14399E)),
+      Mode.play => (const Color(0xFFFFE0CC), const Color(0xFF9A3D00)),
+    };
+
+    final warnings = <String>[
+      if (lifeOver > Duration.zero)
+        '필수 생활 시간을 ${_hms(lifeOver)} 넘겼습니다.',
+      if (noPlay)
+        '놀 시간이 없습니다. 학점 ${data.grade}를 지키려면 지금 공부해야 합니다.',
+    ];
+
+    final start = data.savedAt;
+    final startTime =
+        '${_two(start.hour)}:${_two(start.minute)}:${_two(start.second)}';
+    const small = TextStyle(color: _subColor, fontSize: 13);
 
     return Scaffold(
+      backgroundColor: const Color(0xFFF7F8FF),
       appBar: AppBar(title: const Text('배수의 진 · 타이머')),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
@@ -269,34 +435,137 @@ class TimerScreen extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text('남은 놀 시간', style: TextStyle(fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
+            const SizedBox(height: 4),
             Text(
-              _hms(noPlay ? Duration.zero : remainingPlay),
-              style: const TextStyle(fontSize: 40, fontWeight: FontWeight.bold),
+              _hms(remainingPlay),
+              style: const TextStyle(
+                fontSize: 44,
+                fontWeight: FontWeight.bold,
+                color: _inkColor,
+              ),
             ),
-            if (noPlay) ...[
-              const SizedBox(height: 16),
+            const SizedBox(height: 4),
+            Row(
+              children: [
+                Expanded(child: Text('마감까지 남은 시간: ${_hms(untilDeadline)}')),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: chipBg,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Text(
+                    '현재: ${_modeName(_mode)}',
+                    style: TextStyle(color: chipFg, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ],
+            ),
+            if (warnings.isNotEmpty) ...[
+              const SizedBox(height: 12),
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(12),
-                color: Colors.red.shade100,
+                decoration: BoxDecoration(
+                  color: _warnColor,
+                  borderRadius: BorderRadius.circular(8),
+                ),
                 child: Text(
-                  '놀 시간이 없습니다. 학점 ${data.grade}를 지키려면 지금 공부해야 합니다.',
-                  style: TextStyle(
-                    color: Colors.red.shade900,
+                  warnings.join('\n'),
+                  style: const TextStyle(
+                    color: Colors.white,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
               ),
             ],
-            const SizedBox(height: 24),
-            Text('저장한 시각: $savedTime'),
-            Text('마감 시각: ${_formatDate(data.deadline)}'),
-            Text('마감까지(저장 시점): ${_hms(untilDeadline)}'),
-            Text('필수 생활 시간: ${_hm(data.lifeMinutes)}'),
-            Text('필요한 공부 시간: ${_hm(data.studyMinutes)}'),
-            Text('마감 성적 기준: ${data.grade}'),
-            const SizedBox(height: 24),
+            const SizedBox(height: 16),
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: _card(
+                      bg: const Color(0xFFE3ECFF),
+                      border: _mode == Mode.study
+                          ? _studyColor
+                          : const Color(0xFFC6D6F8),
+                      active: _mode == Mode.study,
+                      heading: const Color(0xFF14399E),
+                      title: '공부',
+                      children: [
+                        _line('쌓인 시간 ${_hms(studyUsed)}'),
+                        _line('남은 시간 ${_hms(studyLeft)}'),
+                        if (studyOver > Duration.zero)
+                          _line(
+                            '초과 공부 ${_hms(studyOver)}',
+                            color: const Color(0xFF14399E),
+                            bold: true,
+                          ),
+                        const SizedBox(height: 12),
+                        _modeButton(
+                          label: _mode == Mode.study ? '공부 끝내기' : '공부 시작',
+                          bg: _studyColor,
+                          fg: Colors.white,
+                          onPressed: () => _switchTo(Mode.study),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _card(
+                      bg: const Color(0xFFFFEBDD),
+                      border: _mode == Mode.play
+                          ? _playColor
+                          : const Color(0xFFF9D9C0),
+                      active: _mode == Mode.play,
+                      heading: const Color(0xFF9A3D00),
+                      title: '놀기',
+                      children: [
+                        _line('논 시간 ${_hms(playUsed)}'),
+                        const SizedBox(height: 12),
+                        _modeButton(
+                          label: _mode == Mode.play ? '놀기 끝내기' : '놀기 시작',
+                          bg: _playColor,
+                          fg: _inkColor,
+                          onPressed: () => _switchTo(Mode.play),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            _card(
+              bg: const Color(0xFFDDF7F1),
+              border: _mode == Mode.life
+                  ? _lifeColor
+                  : const Color(0xFFB5E8DC),
+              active: _mode == Mode.life,
+              heading: const Color(0xFF00574B),
+              title: '휴식/생활 (기본)',
+              children: [
+                _line('쓴 시간 ${_hms(lifeUsed)}'),
+                _line('남은 시간 ${_hms(lifeLeft)}'),
+                if (lifeOver > Duration.zero)
+                  _line(
+                    '초과 ${_hms(lifeOver)}',
+                    color: const Color(0xFFC8102E),
+                    bold: true,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            const Text('입력한 값', style: TextStyle(fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Text('측정 시작 시각: $startTime', style: small),
+            Text('마감 시각: ${_formatDate(data.deadline)}', style: small),
+            Text('필수 생활 시간: ${_hm(data.lifeMinutes)}', style: small),
+            Text('필요한 공부 시간: ${_hm(data.studyMinutes)}', style: small),
+            Text('마감 성적 기준: ${data.grade}', style: small),
+            const SizedBox(height: 16),
             OutlinedButton(
               onPressed: () => Navigator.of(context).pop(),
               child: const Text('다시 입력'),
