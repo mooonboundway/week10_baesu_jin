@@ -1,8 +1,13 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/data/latest.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const BaesuJinApp());
 }
 
@@ -68,7 +73,15 @@ class _InputScreenState extends State<InputScreen> {
   final _studyMinuteController = TextEditingController();
 
   static const List<String> _grades = [
-    'A+', 'A', 'B+', 'B', 'C+', 'C', 'D+', 'D', 'F',
+    'A+',
+    'A',
+    'B+',
+    'B',
+    'C+',
+    'C',
+    'D+',
+    'D',
+    'F',
   ];
 
   @override
@@ -96,7 +109,13 @@ class _InputScreenState extends State<InputScreen> {
     );
     if (time == null || !mounted) return;
     setState(() {
-      _deadline = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+      _deadline = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      );
     });
   }
 
@@ -133,7 +152,10 @@ class _InputScreenState extends State<InputScreen> {
     final lifeMinute = _toInt(_lifeMinuteController.text);
     final studyHour = _toInt(_studyHourController.text);
     final studyMinute = _toInt(_studyMinuteController.text);
-    if (lifeHour == null || lifeMinute == null || studyHour == null || studyMinute == null) {
+    if (lifeHour == null ||
+        lifeMinute == null ||
+        studyHour == null ||
+        studyMinute == null) {
       _showMessage('시간과 분에는 숫자만 입력하세요.');
       return;
     }
@@ -167,9 +189,8 @@ class _InputScreenState extends State<InputScreen> {
       grade: grade,
       savedAt: now,
     );
-    Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => TimerScreen(data: saved)),
-    );
+    Navigator.of(context)
+        .push(MaterialPageRoute(builder: (_) => TimerScreen(data: saved)));
   }
 
   Widget _label(String text) {
@@ -250,6 +271,83 @@ enum Mode { life, study, play }
 
 Duration _atLeastZero(Duration d) => d < Duration.zero ? Duration.zero : d;
 
+/// 놀 시간 종료 시 1회 앱 밖 알림을 예약·취소하는 도우미.
+class _PlayEndNotifier {
+  _PlayEndNotifier._();
+
+  static final _PlayEndNotifier instance = _PlayEndNotifier._();
+
+  static const int _notificationId = 1;
+  static const String _channelId = 'play_end_alert';
+  static const String _channelName = '놀 시간 종료 알림';
+  static const String _channelDescription = '남은 놀 시간이 끝났을 때 1회 알려 줍니다.';
+
+  final FlutterLocalNotificationsPlugin _plugin =
+      FlutterLocalNotificationsPlugin();
+  bool _tzInitialized = false;
+  bool _pluginInitialized = false;
+
+  Future<void> _ensureInitialized() async {
+    if (!_tzInitialized) {
+      tz_data.initializeTimeZones();
+      _tzInitialized = true;
+    }
+    if (_pluginInitialized) return;
+    const settings = InitializationSettings(
+      android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+    );
+    final ok = await _plugin.initialize(settings: settings);
+    _pluginInitialized = ok ?? true;
+  }
+
+  /// 알림 표시 권한을 확인하고, 없으면 요청한다.
+  Future<bool> ensureNotificationPermission() async {
+    await _ensureInitialized();
+    final android = _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    if (android == null) return true;
+    final enabled = await android.areNotificationsEnabled();
+    if (enabled == true) return true;
+    final granted = await android.requestNotificationsPermission();
+    return granted ?? false;
+  }
+
+  Future<void> scheduleAt({
+    required DateTime scheduledAt,
+    required String grade,
+  }) async {
+    await _ensureInitialized();
+    const details = NotificationDetails(
+      android: AndroidNotificationDetails(
+        _channelId,
+        _channelName,
+        channelDescription: _channelDescription,
+        importance: Importance.max,
+        priority: Priority.high,
+      ),
+    );
+    await _plugin.zonedSchedule(
+      id: _notificationId,
+      title: '놀 시간이 끝났습니다',
+      body: '학점 $grade를 지키려면 지금 공부해야 합니다.',
+      scheduledDate: tz.TZDateTime.from(scheduledAt, tz.UTC),
+      notificationDetails: details,
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+    );
+  }
+
+  Future<void> cancel() async {
+    try {
+      await _ensureInitialized();
+      await _plugin.cancel(id: _notificationId);
+    } catch (_) {
+      // 이미 취소되었거나 초기화 전 상태여도 타이머 동작을 막지 않는다.
+    }
+  }
+}
+
 class TimerScreen extends StatefulWidget {
   final SavedInput data;
 
@@ -267,6 +365,7 @@ class _TimerScreenState extends State<TimerScreen> {
   late DateTime _segmentStart;
   DateTime _now = DateTime.now();
   Timer? _ticker;
+  int _scheduleToken = 0;
 
   @override
   void initState() {
@@ -281,18 +380,72 @@ class _TimerScreenState extends State<TimerScreen> {
 
   @override
   void dispose() {
+    _scheduleToken++;
     _ticker?.cancel();
+    unawaited(_PlayEndNotifier.instance.cancel());
     super.dispose();
   }
 
-  Duration _usedNow(Mode m) {
+  Duration _usedAt(Mode m, DateTime at) {
     final base = switch (m) {
       Mode.life => _lifeUsed,
       Mode.study => _studyUsed,
       Mode.play => _playUsed,
     };
     if (_mode != m) return base;
-    return base + _atLeastZero(_now.difference(_segmentStart));
+    return base + _atLeastZero(at.difference(_segmentStart));
+  }
+
+  Duration _remainingPlayAt(DateTime at) {
+    final data = widget.data;
+    final lifeLeft = _atLeastZero(
+      Duration(minutes: data.lifeMinutes) - _usedAt(Mode.life, at),
+    );
+    final studyLeft = _atLeastZero(
+      Duration(minutes: data.studyMinutes) - _usedAt(Mode.study, at),
+    );
+    final untilDeadline = _atLeastZero(data.deadline.difference(at));
+    return _atLeastZero(untilDeadline - lifeLeft - studyLeft);
+  }
+
+  void _showMessage(String text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _schedulePlayEnd(int token) async {
+    try {
+      final allowed = await _PlayEndNotifier.instance
+          .ensureNotificationPermission();
+      if (!mounted || token != _scheduleToken || _mode != Mode.play) return;
+      if (!allowed) {
+        _showMessage('알림 권한이 거부되어 놀 시간 종료 알림을 예약할 수 없습니다.');
+        return;
+      }
+
+      // 권한 요청 대기 중 시간이 흘렀을 수 있으므로 현재 시점 기준으로 다시 계산한다.
+      final now = DateTime.now();
+      final remaining = _remainingPlayAt(now);
+      if (remaining <= Duration.zero) {
+        _showMessage('남은 놀 시간이 이미 없습니다.');
+        return;
+      }
+      final delay = remaining < const Duration(seconds: 1)
+          ? const Duration(seconds: 1)
+          : remaining;
+      await _PlayEndNotifier.instance.scheduleAt(
+        scheduledAt: now.add(delay),
+        grade: widget.data.grade,
+      );
+      if (token != _scheduleToken) {
+        await _PlayEndNotifier.instance.cancel();
+      }
+    } catch (_) {
+      if (!mounted || token != _scheduleToken) return;
+      _showMessage('놀 시간 종료 알림을 예약하지 못했습니다.');
+    }
   }
 
   String _modeName(Mode m) {
@@ -306,6 +459,9 @@ class _TimerScreenState extends State<TimerScreen> {
   void _switchTo(Mode target) {
     final now = DateTime.now();
     final elapsed = _atLeastZero(now.difference(_segmentStart));
+    final nextMode = (_mode == target) ? Mode.life : target;
+    final token = ++_scheduleToken;
+
     setState(() {
       switch (_mode) {
         case Mode.life:
@@ -317,8 +473,19 @@ class _TimerScreenState extends State<TimerScreen> {
       }
       _segmentStart = now;
       _now = now;
-      _mode = (_mode == target) ? Mode.life : target;
+      _mode = nextMode;
     });
+
+    if (nextMode == Mode.play) {
+      if (_remainingPlayAt(now) <= Duration.zero) {
+        unawaited(_PlayEndNotifier.instance.cancel());
+        _showMessage('남은 놀 시간이 이미 없습니다.');
+      } else {
+        unawaited(_schedulePlayEnd(token));
+      }
+    } else {
+      unawaited(_PlayEndNotifier.instance.cancel());
+    }
   }
 
   static const Color _studyColor = Color(0xFF2563EB);
@@ -397,9 +564,9 @@ class _TimerScreenState extends State<TimerScreen> {
     final lifeBudget = Duration(minutes: data.lifeMinutes);
     final studyBudget = Duration(minutes: data.studyMinutes);
 
-    final lifeUsed = _usedNow(Mode.life);
-    final studyUsed = _usedNow(Mode.study);
-    final playUsed = _usedNow(Mode.play);
+    final lifeUsed = _usedAt(Mode.life, _now);
+    final studyUsed = _usedAt(Mode.study, _now);
+    final playUsed = _usedAt(Mode.play, _now);
     final lifeLeft = _atLeastZero(lifeBudget - lifeUsed);
     final studyLeft = _atLeastZero(studyBudget - studyUsed);
     final lifeOver = _atLeastZero(lifeUsed - lifeBudget);
@@ -415,10 +582,8 @@ class _TimerScreenState extends State<TimerScreen> {
     };
 
     final warnings = <String>[
-      if (lifeOver > Duration.zero)
-        '필수 생활 시간을 ${_hms(lifeOver)} 넘겼습니다.',
-      if (noPlay)
-        '놀 시간이 없습니다. 학점 ${data.grade}를 지키려면 지금 공부해야 합니다.',
+      if (lifeOver > Duration.zero) '필수 생활 시간을 ${_hms(lifeOver)} 넘겼습니다.',
+      if (noPlay) '놀 시간이 없습니다. 학점 ${data.grade}를 지키려면 지금 공부해야 합니다.',
     ];
 
     final start = data.savedAt;
@@ -434,7 +599,10 @@ class _TimerScreenState extends State<TimerScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('남은 놀 시간', style: TextStyle(fontWeight: FontWeight.bold)),
+            const Text(
+              '남은 놀 시간',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 4),
             Text(
               _hms(remainingPlay),
@@ -449,14 +617,20 @@ class _TimerScreenState extends State<TimerScreen> {
               children: [
                 Expanded(child: Text('마감까지 남은 시간: ${_hms(untilDeadline)}')),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
                   decoration: BoxDecoration(
                     color: chipBg,
                     borderRadius: BorderRadius.circular(16),
                   ),
                   child: Text(
                     '현재: ${_modeName(_mode)}',
-                    style: TextStyle(color: chipFg, fontWeight: FontWeight.bold),
+                    style: TextStyle(
+                      color: chipFg,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ],
@@ -540,9 +714,7 @@ class _TimerScreenState extends State<TimerScreen> {
             const SizedBox(height: 12),
             _card(
               bg: const Color(0xFFDDF7F1),
-              border: _mode == Mode.life
-                  ? _lifeColor
-                  : const Color(0xFFB5E8DC),
+              border: _mode == Mode.life ? _lifeColor : const Color(0xFFB5E8DC),
               active: _mode == Mode.life,
               heading: const Color(0xFF00574B),
               title: '휴식/생활 (기본)',
@@ -567,7 +739,11 @@ class _TimerScreenState extends State<TimerScreen> {
             Text('마감 성적 기준: ${data.grade}', style: small),
             const SizedBox(height: 16),
             OutlinedButton(
-              onPressed: () => Navigator.of(context).pop(),
+              onPressed: () {
+                _scheduleToken++;
+                unawaited(_PlayEndNotifier.instance.cancel());
+                Navigator.of(context).pop();
+              },
               child: const Text('다시 입력'),
             ),
           ],
