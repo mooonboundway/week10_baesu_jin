@@ -271,16 +271,18 @@ enum Mode { life, study, play }
 
 Duration _atLeastZero(Duration d) => d < Duration.zero ? Duration.zero : d;
 
-/// 놀 시간 종료 시 1회 앱 밖 알림을 예약·취소하는 도우미.
+/// 놀 시간 종료 시 앱 밖 알림을 3분 간격으로 최대 5회 예약·취소하는 도우미.
 class _PlayEndNotifier {
   _PlayEndNotifier._();
 
   static final _PlayEndNotifier instance = _PlayEndNotifier._();
 
-  static const int _notificationId = 1;
+  static const int _baseNotificationId = 1;
+  static const int repeatCount = 5;
+  static const Duration repeatInterval = Duration(minutes: 3);
   static const String _channelId = 'play_end_alert';
   static const String _channelName = '놀 시간 종료 알림';
-  static const String _channelDescription = '남은 놀 시간이 끝났을 때 1회 알려 줍니다.';
+  static const String _channelDescription = '남은 놀 시간이 끝났을 때 3분 간격으로 최대 5회 알려 줍니다.';
 
   final FlutterLocalNotificationsPlugin _plugin =
       FlutterLocalNotificationsPlugin();
@@ -314,8 +316,8 @@ class _PlayEndNotifier {
     return granted ?? false;
   }
 
-  Future<void> scheduleAt({
-    required DateTime scheduledAt,
+  Future<void> scheduleRepeated({
+    required DateTime firstAt,
     required String grade,
   }) async {
     await _ensureInitialized();
@@ -328,20 +330,25 @@ class _PlayEndNotifier {
         priority: Priority.high,
       ),
     );
-    await _plugin.zonedSchedule(
-      id: _notificationId,
-      title: '놀 시간이 끝났습니다',
-      body: '학점 $grade를 지키려면 지금 공부해야 합니다.',
-      scheduledDate: tz.TZDateTime.from(scheduledAt, tz.UTC),
-      notificationDetails: details,
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-    );
+    for (var i = 0; i < repeatCount; i++) {
+      final scheduledAt = firstAt.add(repeatInterval * i);
+      await _plugin.zonedSchedule(
+        id: _baseNotificationId + i,
+        title: '놀 시간이 끝났습니다',
+        body: '학점 $grade를 지키려면 지금 공부해야 합니다.',
+        scheduledDate: tz.TZDateTime.from(scheduledAt, tz.UTC),
+        notificationDetails: details,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      );
+    }
   }
 
   Future<void> cancel() async {
     try {
       await _ensureInitialized();
-      await _plugin.cancel(id: _notificationId);
+      for (var i = 0; i < repeatCount; i++) {
+        await _plugin.cancel(id: _baseNotificationId + i);
+      }
     } catch (_) {
       // 이미 취소되었거나 초기화 전 상태여도 타이머 동작을 막지 않는다.
     }
@@ -435,8 +442,8 @@ class _TimerScreenState extends State<TimerScreen> {
       final delay = remaining < const Duration(seconds: 1)
           ? const Duration(seconds: 1)
           : remaining;
-      await _PlayEndNotifier.instance.scheduleAt(
-        scheduledAt: now.add(delay),
+      await _PlayEndNotifier.instance.scheduleRepeated(
+        firstAt: now.add(delay),
         grade: widget.data.grade,
       );
       if (token != _scheduleToken) {
