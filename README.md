@@ -3,7 +3,11 @@
 - 학번: 2022134063
 - 이름: 오유진
 
-시험기간에 마감 시각, 필수 생활 시간, 필요한 공부 시간을 입력하면 남은 놀 시간을 보여 주고, 놀기 중 남은 놀 시간이 0이 되면 앱 밖 알림을 보내는 Flutter 앱입니다. 앱프로그래밍기초 개인 앱 과제 저장소입니다.
+시험기간에 놀 땐 마음 놓고 놀고, 놀 시간이 끝나면 바로 공부로 돌아오게 돕는 Flutter 앱입니다.
+
+마감 시각, 필수 생활 시간, 필요한 공부 시간을 입력하면 남은 놀 시간을 보여 줍니다. 놀기 중 남은 놀 시간이 0이 되면 앱 밖 알림을 3분 간격으로 5번 보냅니다. 
+
+앱프로그래밍기초 개인 앱 과제 저장소입니다.
 
 ## 13주차 제출
 
@@ -23,3 +27,14 @@
 - 구현: 입력과 저장, 휴식/생활·공부·놀기 모드 전환, 실시간 남은 놀 시간, 앱 밖 알림 1회
 - 미구현: 반복 알림, 알림을 보고 공부 시작을 눌렀을 때 모드 변경
 - 저장은 메모리 저장이라 앱을 닫으면 값이 사라집니다.
+
+## 주차별 저장소 링크
+
+- 2주차: https://github.com/mooonboundway/week2_first_app
+- 3주차: https://github.com/mooonboundway/week03_goal_lab
+- 4주차: https://github.com/mooonboundway/week04_widget_lab
+- 5주차: https://github.com/mooonboundway/week05_state_lab
+- 6주차: https://github.com/mooonboundway/week06_notice_lab
+- 7·9주차: https://github.com/mooonboundway/personal-app-docs
+- 8주차: 시험 주간 (과제 없음)
+- 10~14주차: https://github.com/mooonboundway/week10_baesu_jin
