@@ -21,7 +21,7 @@
 
 ## 문서
 
-- docs/PRD.md: 제품 요구사항 (v1.1)
+- docs/PRD.md: 제품 요구사항 (v1.2)
 - docs/IMPLEMENTATION.md: 구현 현황과 확인 상태
 - docs/first-screen.md: 첫 화면 구상과 확인 기록
 - docs/week11-dev-log.md, docs/week12-dev-log.md: 주차별 개발 기록
@@ -32,7 +32,7 @@
 - 확인: 2026-12-10 에뮬레이터에서 확인. 기록은 과제/13주차/week14-check-record.md
 - 미확인: 앱을 앞에 켜 둔 상태, 강제 종료 후, 재부팅 후의 알림
 - 저장은 메모리 저장이라 앱을 닫으면 값이 사라집니다.
-- docs/PRD.md와 docs/IMPLEMENTATION.md에는 반복 알림이 아직 반영되지 않았습니다.
+- docs/IMPLEMENTATION.md에는 반복 알림이 아직 반영되지 않았습니다.
 
 ## 주차별 저장소 링크
 
